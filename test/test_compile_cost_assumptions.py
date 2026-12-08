@@ -244,7 +244,7 @@ def test_get_data_from_dea(config):
         "BtL": (6, 9),
         "biomass-to-methanol": (8, 9),
         "biogas plus hydrogen": (6, 9),
-        "methanolisation": (7, 9),
+        "methanolisation": (5, 9),
         "Fischer-Tropsch": (6, 9),
         "central hydrogen CHP": (8, 9),
         "Haber-Bosch": (10, 9),

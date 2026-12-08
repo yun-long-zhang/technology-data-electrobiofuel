@@ -830,6 +830,7 @@ def get_data_DEA(
 
     if tech_name == "methanolisation":
         df.drop(df.loc[df.index.str.contains("1,000 t Methanol")].index, inplace=True)
+        df.drop(df.loc[df.index.str.contains("TPD")].index, inplace=True)
 
     if tech_name == "Fischer-Tropsch":
         df.drop(df.loc[df.index.str.contains("l FT Liquids")].index, inplace=True)
@@ -924,6 +925,9 @@ def get_data_DEA(
 
     if "solid biomass power" in tech_name:
         df.index = df.index.str.replace("EUR/MWeh", "EUR/MWh")
+
+    if "methanolisation" in tech_name:
+        df.index = df.index.str.replace("[MW-methanol/year]", "MW_MeOH/year")
 
     if "biochar pyrolysis" in tech_name:
         df = biochar_pyrolysis_harmonise_dea(df)
@@ -1530,6 +1534,9 @@ def clean_up_units(
     technology_dataframe.unit = technology_dataframe.unit.str.replace(
         "MW Methanol", "MW_MeOH"
     )
+    technology_dataframe.unit = technology_dataframe.unit.str.replace(
+        "[MW_MeOH/year]", "MW_MeOH/year"
+    )
     technology_dataframe.unit = technology_dataframe.unit.str.replace("MW output", "MW")
     technology_dataframe.unit = technology_dataframe.unit.str.replace(
         "MW/year FT Liquids/year", "MW_FT/year"
@@ -1548,6 +1555,9 @@ def clean_up_units(
     )
     technology_dataframe.unit = technology_dataframe.unit.str.replace(
         "MWh SNG", "MWh_CH4"
+    )
+    technology_dataframe.unit = technology_dataframe.unit.str.replace(
+        "MW-methanol", "MW_MeOH"
     )
     technology_dataframe.unit = technology_dataframe.unit.str.replace(
         "MW SNG", "MW_CH4"
@@ -1921,6 +1931,10 @@ def order_data(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFrame:
                     logger.info(
                         f"check FOM: {str(tech_name)} {str(df[df.index.str.contains('Fixed O&M')].unit)}",
                     )
+            if tech_name == "Fischer-Tropsch":
+                fixed[years] *= (
+                    8000  # conversion from EUR/MWh to EUR/MW/year, assuming 8000 full load hours
+                )
             if len(fixed) == 1:
                 fixed["parameter"] = "fixed"
                 clean_df[tech_name] = pd.concat([clean_df[tech_name], fixed])
@@ -2375,6 +2389,12 @@ def convert_units(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFra
     technology_dataframe.loc[to_convert, "unit"] = technology_dataframe.loc[
         to_convert, "unit"
     ].str.replace("/MW", "/kW")
+
+    # DEA labels the FT capacity "MW/year FT Liquids/year": investment is per kW_FT
+    if ("Fischer-Tropsch", "investment") in technology_dataframe.index:
+        technology_dataframe.loc[("Fischer-Tropsch", "investment"), "unit"] = (
+            "EUR/kW_FT"
+        )
 
     return technology_dataframe
 
@@ -3007,9 +3027,8 @@ def carbon_flow(
             )
             FOM = cost_dataframe.loc[("BtL", "FOM"), "value"]
             medium_out = "oil"
-            currency_year = cost_dataframe.loc[
-                ("Fischer-Tropsch", "investment"), "currency_year"
-            ]
+            # investment is based on btl_cost, i.e. same currency year as BtL
+            currency_year = cost_dataframe.loc[("BtL", "investment"), "currency_year"]
             cost_dataframe.loc[(tech_name, "FOM"), "currency_year"] = 2015
             source = "combination of BtL and electrofuels"
 
@@ -3054,7 +3073,8 @@ def carbon_flow(
             
             FOM = costs.loc[('biomass-to-methanol', 'FOM'), 'value']  
             medium_out = 'methanol'
-            currency_year = costs.loc[('methanolisation', 'investment'), "currency_year"]
+            # investment is based on biomass-to-methanol, i.e. same currency year
+            currency_year = costs.loc[('biomass-to-methanol', 'investment'), "currency_year"]
             cost_dataframe.loc[(tech_name, "FOM"), "currency_year"] = 2015
             source = "combination of biomass-to-methanol and electrofuels"
 
@@ -3236,8 +3256,15 @@ def energy_penalty(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
         cost_dataframe.loc[(tech_name, "investment"), "source"] = source
         cost_dataframe.loc[(tech_name, "investment"), "further description"] = ""
 
-        if (tech_name, "VOM") not in cost_dataframe.index:
+        # e.g. biogas CC has no VOM of its own (only a unit set above, value NaN)
+        if (tech_name, "VOM") not in cost_dataframe.index or pd.isna(
+            cost_dataframe.loc[(tech_name, "VOM"), "value"]
+        ):
             cost_dataframe.loc[(tech_name, "VOM"), "value"] = 0.0
+            # VOM then stems from the steam boiler only -> take its currency year
+            cost_dataframe.loc[(tech_name, "VOM"), "currency_year"] = (
+                cost_dataframe.loc[(boiler, "VOM"), "currency_year"]
+            )
 
         cost_dataframe.loc[(tech_name, "VOM"), "value"] = (
             cost_dataframe.loc[(tech_name, "VOM"), "value"] * eta_old / eta_main
